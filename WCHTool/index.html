@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WCHDebugTool · GPIO 调试</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #202f29;
+      background: #f1f4ef;
+      --muted: #52645a;
+      --accent: #165647;
+      --border: #d7e1d9;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 32px, 900px); margin: clamp(20px, 5vw, 56px) auto; }
+    header, .pin, .panel {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: clamp(16px, 3vw, 28px);
+    }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 5vw, 2.3rem); letter-spacing: -.035em; }
+    h2 { font-size: 1.15rem; }
+    .heading, .pin-heading, .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+    }
+    #mode {
+      border-radius: 999px;
+      padding: 4px 12px;
+      background: #e9efeb;
+      color: var(--accent);
+      font-size: .875rem;
+      font-weight: 650;
+    }
+    #identity { margin-top: 10px; overflow-wrap: anywhere; }
+    #version, #identity, .note, .pin-heading span { color: var(--muted); }
+    #version { margin-top: 4px; }
+    .actions, .values { display: flex; flex-wrap: wrap; gap: 8px; }
+    .actions { margin-top: 18px; }
+    button {
+      min-height: 44px;
+      padding: 8px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+      color: #293a32;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:enabled:hover { background: #eaf2eb; border-color: #849c8c; }
+    button:focus-visible { outline: 3px solid #227a64; outline-offset: 2px; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: white; }
+    button.primary:enabled:hover { background: #104337; }
+    button:disabled { background: #eff2ef; color: #69786e; border-color: #e1e7e1; cursor: default; }
+    .note { font-size: .95rem; margin: 16px 0; line-height: 1.6; }
+    #error {
+      margin-top: 12px;
+      padding: 12px 16px;
+      background: #fff4ef;
+      border: 1px solid #e9b9ab;
+      border-radius: 8px;
+      color: #812519;
+      overflow-wrap: anywhere;
+    }
+    #pins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .pin-heading { margin-bottom: 12px; }
+    .pin-heading span { font: .9rem ui-monospace, monospace; }
+    .row { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--border); }
+    output { margin-inline-start: 5px; font-weight: 700; color: var(--accent); }
+    .panel { margin-top: 12px; }
+    .panel .note { margin: 8px 0 12px; }
+    .quick-modes { margin-top: 12px; }
+    .quick-modes button[aria-pressed="true"], .quick-modes button[aria-pressed="true"]:enabled:hover {
+      background: #0e4d3b;
+      border-color: #0e4d3b;
+      color: #fff;
+    }
+    .quick-modes button[aria-pressed="true"]:disabled { opacity: .75; }
+    .power-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    .vbus-switch { display: inline-grid; place-items: center; padding: 6px 9px; }
+    .switch-track { display: block; position: relative; width: 38px; height: 22px; border-radius: 999px; background: #63736a; }
+    .switch-track::before {
+      content: "";
+      position: absolute;
+      inset: 3px auto 3px 3px;
+      width: 16px;
+      border-radius: 50%;
+      background: #fff;
+    }
+    .vbus-switch[data-state="on"] .switch-track { background: var(--accent); }
+    .vbus-switch[data-state="on"] .switch-track::before { transform: translateX(16px); }
+    .vbus-switch[data-state="unknown"] .switch-track { background: #839087; }
+    .vbus-switch[data-state="unknown"] .switch-track::before { transform: translateX(8px); }
+    input[type="number"] {
+      width: 100%;
+      min-width: 0;
+      min-height: 44px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      background: white;
+      color: inherit;
+      font: inherit;
+    }
+    input:focus-visible { outline: 3px solid #227a64; }
+    .isp-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; }
+    .isp-option { display: grid; align-content: start; gap: 6px; }
+    .isp-toggle { min-height: 44px; display: flex; align-items: center; gap: 8px; align-self: end; }
+    .isp-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+    #isp-status { color: var(--accent); align-self: center; }
+    @media (max-width: 650px) { #pins { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="heading">
+        <h1>WCHDebugTool GPIO 调试</h1>
+        <span id="mode" role="status">未连接</span>
+      </div>
+      <p id="identity" aria-live="polite">连接 USB 或蓝牙后读取 GPIO。设备名称为 WCHDebugTool。</p>
+      <p id="version">硬件版本 —　软件版本 —</p>
+      <div class="actions">
+        <button id="connect" class="primary" type="button">连接 USB</button>
+        <button id="connect-ble" class="primary" type="button">连接蓝牙</button>
+        <button id="refresh" type="button" disabled>刷新读数</button>
+        <button id="disconnect" type="button" disabled>断开连接</button>
+      </div>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <section class="panel" aria-labelledby="quick-title">
+      <h2 id="quick-title">通路与供电</h2>
+      <div class="values quick-modes" role="group" aria-label="目标连接模式">
+        <button id="route-off" type="button" aria-pressed="false" title="关闭目标 MUX，保留页面连接" disabled>断开所有连接</button>
+        <button id="route-usb" type="button" aria-pressed="false" disabled>USB 模式</button>
+        <button id="route-debug" type="button" aria-pressed="false" disabled>调试模式</button>
+      </div>
+      <div class="row">
+        <span>VBUS 供电</span>
+        <div class="power-controls">
+          <button id="vbus-switch" class="vbus-switch" type="button" data-state="unknown" aria-label="VBUS 供电" aria-describedby="vbus-status" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+          </button>
+          <output id="vbus-status" aria-live="polite">—</output>
+        </div>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="isp-title">
+      <h2 id="isp-title">USB ISP 引导</h2>
+      <p class="note">本页只引导外部目标进入 ROM ISP。镜像需在外部 ISP 工具中选择并下载。</p>
+      <p class="note">勾选断电且时间大于 0 时，先关闭 VBUS 并断开 USB 路径。随后同时开启 VBUS、接入 Hub 并上拉 D+，保持指定时间后释放 D+。</p>
+      <div class="isp-options">
+        <label class="isp-toggle"><input id="isp-power-cycle" type="checkbox" checked disabled>先断开 VBUS</label>
+        <label class="isp-option">VBUS 断电时间（ms）
+          <input id="isp-power-ms" type="number" min="0" max="65535" step="1" value="5000" disabled>
+        </label>
+        <label class="isp-option">D+ 上拉时间（ms）
+          <input id="isp-dp-ms" type="number" min="0" max="65535" step="1" value="1000" disabled>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="start-isp" class="primary" type="button" disabled>引导目标进入 ISP</button>
+        <p id="isp-status" role="status"></p>
+      </div>
+    </section>
+    <p class="note">应用上电设置为 <code>0x0702</code>，VBUS 开启，MUX 禁用且 IN 为低，D+ 为高阻。下方显示实测电平。单路电平写入可为输入引脚预置输出锁存值。</p>
+    <section id="pins" aria-label="四路 GPIO"></section>
+  </main>
+  <script>
+    "use strict";
+
+    const vendorId = 0x1209;
+    const productId = 0x0001;
+    const usbProducts = { 1: ["WCHDebugTool", "WCHDbgTool"], 2: ["WCHDebugTool (DFU)", "WCHDbgTool (DFU)"] };
+    const bleService = "4f3ed1ac-85bc-4533-8a98-c1b860b22e1e";
+    const bleCharacteristic = "2b6e5ae0-06ac-49ab-99b1-fb76bd98d3a1";
+    const bleFramePayload = 18;
+    const requests = { version: 0x00, level: 0x01, direction: 0x02, all: 0x10, sequence: 0x11 };
+    const ispPins = { final: 0x0700, poweredOff: 0x0703, pullUpPoweredOn: 0x0f08 };
+    const vbusPin = 0;
+    const muxEnablePin = 1;
+    const muxInputPin = 2;
+    const pins = [
+      { signal: "VBUS_EN#", pin: "PA3", packagePin: 1 },
+      { signal: "MUX_EN#", pin: "PA10", packagePin: 17 },
+      { signal: "MUX_IN", pin: "PA11", packagePin: 18 },
+      { signal: "D+ 上拉", pin: "PA2", packagePin: 20 },
+    ];
+    const labels = { direction: ["0 输入", "1 输出"], level: ["0 低", "1 高"] };
+    const fields = { direction: "配置方向", level: "物理电平" };
+    const byId = (id) => document.getElementById(id);
+    const mode = byId("mode");
+    const identity = byId("identity");
+    const version = byId("version");
+    const errorBox = byId("error");
+    const connectButton = byId("connect");
+    const connectBleButton = byId("connect-ble");
+    const refreshButton = byId("refresh");
+    const disconnectButton = byId("disconnect");
+    const routeButtons = ["off", "usb", "debug"].map((route) => [route, byId(`route-${route}`)]);
+    const vbusButton = byId("vbus-switch");
+    const vbusStatus = byId("vbus-status");
+    const ispPowerCycle = byId("isp-power-cycle");
+    const ispPowerMs = byId("isp-power-ms");
+    const ispDpMs = byId("isp-dp-ms");
+    const ispButton = byId("start-isp");
+    const ispStatus = byId("isp-status");
+    const usbSupported = window.isSecureContext && Boolean(navigator.usb);
+    const bleSupported = window.isSecureContext && Boolean(navigator.bluetooth);
+    let session = null;
+    let busy = false;
+
+    byId("pins").innerHTML = pins.map(({ signal, pin, packagePin }, index) => `
+      <article class="pin" aria-labelledby="pin-${index}">
+        <div class="pin-heading">
+          <h2 id="pin-${index}">${signal}</h2><span>GPIO ${index} · ${pin} · ${packagePin} 脚</span>
+        </div>
+        ${Object.entries(fields).map(([field, label]) => `
+          <div class="row">
+            <span>${label}<output id="${field}-${index}" aria-live="polite">—</output></span>
+            <div class="values" role="group" aria-label="${signal} 写入${field === "direction" ? "方向" : "电平"}">
+              ${labels[field].map((value, bit) => `<button type="button" data-index="${index}"
+                data-field="${field}" data-value="${bit}" disabled>${value}</button>`).join("")}
+            </div>
+          </div>`).join("")}
+      </article>`).join("");
+    const writeButtons = [...document.querySelectorAll("button[data-index]")];
+
+    function controls() {
+      const runtimeReady = !busy && session?.protocol === 1;
+      const canWrite = runtimeReady && !session.ispRunning;
+      const quickReady = canWrite && Boolean(session.gpio);
+      connectButton.disabled = !usbSupported || busy || session !== null;
+      connectBleButton.disabled = !bleSupported || busy || session !== null;
+      refreshButton.disabled = !runtimeReady;
+      disconnectButton.disabled = busy || session === null;
+      for (const button of writeButtons) button.disabled = !canWrite;
+      for (const [, button] of routeButtons) button.disabled = !quickReady;
+      vbusButton.disabled = !quickReady;
+      ispPowerCycle.disabled = !canWrite;
+      ispPowerMs.disabled = !canWrite || !ispPowerCycle.checked;
+      ispDpMs.disabled = !canWrite;
+      ispButton.disabled = !canWrite;
+    }
+
+    function error(message = "") {
+      errorBox.hidden = !message;
+      errorBox.textContent = message;
+    }
+
+    async function run(action) {
+      if (busy) return;
+      busy = true;
+      error();
+      controls();
+      try {
+        await action();
+      } catch (problem) {
+        error(problem.name === "NotFoundError" ? "没有选中设备，或所需设备服务不可用。" : (problem.message || String(problem)));
+      } finally {
+        busy = false;
+        controls();
+      }
+    }
+
+    function findMode(device) {
+      if (device.vendorId !== vendorId || device.productId !== productId) {
+        throw new Error("USB VID/PID 与 WCHDebugTool 不匹配。");
+      }
+      const modes = device.configurations.flatMap((configuration) => configuration.interfaces.flatMap(
+        (iface) => iface.alternates.filter((alt) => alt.interfaceClass === 0xfe && alt.interfaceSubclass === 1 &&
+          (alt.interfaceProtocol === 1 || alt.interfaceProtocol === 2)).map((alt) => alt.interfaceProtocol)));
+      const protocols = new Set(modes);
+      if (protocols.size !== 1) throw new Error("无法从 USB 接口描述符确认设备模式。");
+      const [protocol] = protocols;
+      if (!usbProducts[protocol].includes(device.productName) || !/^[0-9a-f]{16}$/i.test(device.serialNumber || "")) {
+        throw new Error("USB 产品名称或工厂 UID 与 WCHDebugTool 不匹配。");
+      }
+      if (device.configurations.length !== 1) throw new Error("设备的 USB 配置描述符异常。");
+      return protocol;
+    }
+
+    function setup(request, index, value = 0) {
+      return { requestType: "vendor", recipient: "device", request, value, index };
+    }
+
+    async function exchangeBle(current, type, request, value, index, length, data) {
+      const characteristic = current.characteristic;
+      const header = new DataView(new ArrayBuffer(8));
+      header.setUint8(0, type);
+      header.setUint8(1, request);
+      header.setUint16(2, value, true);
+      header.setUint16(4, index, true);
+      header.setUint16(6, length, true);
+
+      const payload = data === undefined ? null : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      if (payload?.length && (request !== requests.sequence || payload.length > 256)) {
+        throw new Error("蓝牙数据长度超出 GPIO 序列范围。");
+      }
+      await characteristic.writeValueWithResponse(header);
+      for (let offset = 0; offset < (payload?.length ?? 0); offset += bleFramePayload) {
+        const chunk = payload.subarray(offset, offset + bleFramePayload);
+        const frame = new Uint8Array(2 + chunk.length);
+        frame[0] = 0x00;
+        frame[1] = offset;
+        frame.set(chunk, 2);
+        await characteristic.writeValueWithResponse(frame);
+      }
+
+      const reply = await characteristic.readValue();
+      if (!reply.byteLength) throw new Error("蓝牙设备未返回状态。");
+      const status = reply.getUint8(0);
+      if (status === 1) throw new Error(`设备拒绝蓝牙请求 0x${request.toString(16)}。`);
+      if (status === 2) throw new Error(`蓝牙请求 0x${request.toString(16)} 仍在等待数据。`);
+      const expected = type === 0xc0 ? length : 0;
+      if (status !== 0 || reply.byteLength !== 1 + expected) {
+        throw new Error(`蓝牙请求 0x${request.toString(16)} 返回的状态或长度异常。`);
+      }
+      return new DataView(reply.buffer, reply.byteOffset + 1, expected);
+    }
+
+    async function read(current, request, index, length = 2) {
+      if (current.transport === "ble") return exchangeBle(current, 0xc0, request, 0, index, length);
+      const device = current.device;
+      const result = await device.controlTransferIn(setup(request, index), length);
+      if (result.status !== "ok" || result.data?.byteLength !== length) {
+        throw new Error(`读取请求 0x${request.toString(16)}（索引 ${index}）失败，USB 状态 ${result.status}。`);
+      }
+      return result.data;
+    }
+
+    async function write(current, request, index, value, data) {
+      if (current.transport === "ble") {
+        await exchangeBle(current, 0x40, request, value, index, data?.byteLength ?? 0, data);
+        return;
+      }
+      const device = current.device;
+      const params = setup(request, index, value);
+      const result = data === undefined ? await device.controlTransferOut(params) :
+        await device.controlTransferOut(params, data);
+      if (result.status !== "ok" || result.bytesWritten !== (data?.byteLength ?? 0)) {
+        throw new Error(`写入请求 0x${request.toString(16)}（索引 ${index}）失败，USB 状态 ${result.status}。`);
+      }
+    }
+
+    function paint(current) {
+      if (!current) {
+        mode.textContent = "未连接";
+        identity.textContent = "连接 USB 或蓝牙后读取 GPIO。设备名称为 WCHDebugTool。";
+      } else if (current.transport === "ble") {
+        mode.textContent = "蓝牙已连接";
+        identity.textContent = `${current.device.name || "未提供设备名"} · 浏览器设备名，已核验 WCHDebugTool 服务`;
+      } else {
+        mode.textContent = current.protocol === 1 ? "USB 应用态" : "USB DFU 模式";
+        identity.textContent = `${current.device.productName} · UID ${current.device.serialNumber}`;
+      }
+      version.textContent = "硬件版本 —　软件版本 —";
+      clearReadings();
+    }
+
+    function clearReadings() {
+      if (session) session.gpio = null;
+      for (const output of document.querySelectorAll("#pins output")) output.textContent = "—";
+      paintQuick(null);
+    }
+
+    function bit(mask, index) {
+      return (mask >> index) & 1;
+    }
+
+    function activeRoute(state) {
+      if (!state || !bit(state.directions, muxEnablePin)) return null;
+      if (bit(state.levels, muxEnablePin)) return "off";
+      if (!bit(state.directions, muxInputPin)) return null;
+      return bit(state.levels, muxInputPin) ? "debug" : "usb";
+    }
+
+    function vbusOn(state) {
+      return state && bit(state.directions, vbusPin) ? !bit(state.levels, vbusPin) : null;
+    }
+
+    function inputReading(state, index) {
+      return `${pins[index].signal} 为输入，实测${bit(state.levels, index) ? "高" : "低"}`;
+    }
+
+    function paintQuick(state) {
+      const route = activeRoute(state);
+      for (const [name, button] of routeButtons) button.setAttribute("aria-pressed", String(route === name));
+
+      const on = vbusOn(state);
+      vbusButton.dataset.state = on === null ? "unknown" : on ? "on" : "off";
+      if (on === null) {
+        vbusButton.removeAttribute("role");
+        vbusButton.removeAttribute("aria-checked");
+        vbusButton.setAttribute("aria-label", state ? "开启 VBUS" : "VBUS 供电");
+        vbusStatus.textContent = state ? `未确定（${inputReading(state, vbusPin)}）。点击开启` : "—";
+      } else {
+        vbusButton.setAttribute("role", "switch");
+        vbusButton.setAttribute("aria-label", "VBUS 供电");
+        vbusButton.setAttribute("aria-checked", String(on));
+        vbusStatus.textContent = on ? "已开启" : "已关闭";
+      }
+    }
+
+    async function refreshGpio(current) {
+      clearReadings();
+      const data = await read(current, requests.all, 0, 1);
+      if (session !== current) return;
+      const levels = data.getUint8(0) & 0x0f;
+      let directions = 0;
+      for (let index = 0; index < pins.length; index++) {
+        const reply = await read(current, requests.direction, index);
+        if (session !== current) return;
+        const direction = reply.getUint16(0, true);
+        if (direction !== 0 && direction !== 1) throw new Error(`GPIO ${index} 返回无效方向 ${direction}。`);
+        directions |= direction << index;
+      }
+      pins.forEach((_, index) => {
+        byId(`level-${index}`).textContent = labels.level[bit(levels, index)];
+        byId(`direction-${index}`).textContent = labels.direction[bit(directions, index)];
+      });
+      current.gpio = { levels, directions };
+      paintQuick(current.gpio);
+      return current.gpio;
+    }
+
+    async function refresh(current, initialVersion) {
+      paint(current);
+      const data = initialVersion ?? await read(current, requests.version, 0);
+      if (session !== current) return;
+      version.textContent = `硬件版本 ${data.getUint8(0)}　软件版本 ${data.getUint8(1)}`;
+      await refreshGpio(current);
+    }
+
+    async function activate(current, initialVersion) {
+      session = current;
+      ispStatus.textContent = "";
+      paint(current);
+      if (current.protocol === 1) await refresh(current, initialVersion);
+      else identity.textContent += " · 返回应用态后重新连接以读取 GPIO。";
+    }
+
+    async function connect() {
+      let device;
+      let protocol;
+      mode.textContent = "正在连接 USB";
+      try {
+        device = await navigator.usb.requestDevice({ filters: [{ vendorId, productId }] });
+        await device.open();
+        protocol = findMode(device);
+        if (protocol === 1 && device.configuration === null) {
+          await device.selectConfiguration(device.configurations[0].configurationValue);
+        }
+      } catch (problem) {
+        if (device?.opened) await device.close().catch(() => {});
+        paint(null);
+        throw problem;
+      }
+      await activate({ device, protocol, transport: "usb" });
+    }
+
+    async function connectBle() {
+      let device;
+      let current;
+      let initialVersion;
+      mode.textContent = "正在连接蓝牙";
+      try {
+        device = await navigator.bluetooth.requestDevice({ filters: [{ services: [bleService] }] });
+        if (!device.gatt) throw new Error("所选蓝牙设备未提供 GATT 连接。");
+        identity.textContent = `${device.name || "未提供设备名"} · 正在核验广播服务与版本`;
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(bleService);
+        if (service.uuid !== bleService) throw new Error("WCHDebugTool 蓝牙服务 UUID 不匹配。");
+        const characteristic = await service.getCharacteristic(bleCharacteristic);
+        if (characteristic.uuid !== bleCharacteristic || !characteristic.properties.read || !characteristic.properties.write ||
+            typeof characteristic.writeValueWithResponse !== "function") {
+          throw new Error("WCHDebugTool 蓝牙控制特征与预期不符。");
+        }
+        current = { device, characteristic, protocol: 1, transport: "ble" };
+        initialVersion = await read(current, requests.version, 0);
+        if (!server.connected) throw new Error("蓝牙设备在版本核验期间断开。");
+      } catch (problem) {
+        if (device?.gatt?.connected) device.gatt.disconnect();
+        paint(null);
+        throw problem;
+      }
+
+      current.onDisconnect = () => {
+        if (session !== current) return;
+        clearSession(current);
+        error("蓝牙设备已断开。请重新连接。");
+      };
+      device.addEventListener("gattserverdisconnected", current.onDisconnect);
+      await activate(current, initialVersion);
+    }
+
+    function clearSession(current) {
+      if (current.ispTimer !== undefined) clearTimeout(current.ispTimer);
+      if (current.onDisconnect) {
+        current.device.removeEventListener("gattserverdisconnected", current.onDisconnect);
+      }
+      session = null;
+      ispStatus.textContent = "";
+      paint(null);
+      controls();
+    }
+
+    async function disconnect() {
+      const current = session;
+      if (!current) return;
+      clearSession(current);
+      if (current.transport === "ble") {
+        if (current.device.gatt.connected) current.device.gatt.disconnect();
+      } else if (current.device.opened) {
+        await current.device.close();
+      }
+    }
+
+    async function writeAndRefresh(current, action) {
+      clearReadings();
+      ispStatus.textContent = "";
+      try {
+        await action();
+      } catch (problem) {
+        if (session === current) await refreshGpio(current).catch(() => {});
+        throw problem;
+      }
+      if (session === current) return refreshGpio(current);
+    }
+
+    async function writePin(index, field, value) {
+      const current = session;
+      if (current?.protocol !== 1 || current.ispRunning) return;
+      await writeAndRefresh(current, () => write(current, requests[field], index, value));
+    }
+
+    async function drivePin(current, state, index, value) {
+      if (session !== current) throw new Error("设备已断开。");
+      const isOutput = bit(state.directions, index);
+      if (!isOutput || bit(state.levels, index) !== value) await write(current, requests.level, index, value);
+      // Set the latch before enabling output, even if the input reads the desired level.
+      if (!isOutput) {
+        if (session !== current) throw new Error("设备已断开。");
+        await write(current, requests.direction, index, 1);
+      }
+    }
+
+    async function setRoute(route) {
+      const current = session;
+      if (current?.protocol !== 1 || current.ispRunning || !current.gpio) return;
+      ispStatus.textContent = "";
+      const state = await refreshGpio(current);
+      if (!state) return;
+      const observed = await writeAndRefresh(current, async () => {
+        if (activeRoute(state) === route) return;
+        await drivePin(current, state, muxEnablePin, 1);
+        if (route === "off") return;
+        await drivePin(current, state, muxInputPin, route === "usb" ? 0 : 1);
+        if (session !== current) throw new Error("设备已断开。");
+        await write(current, requests.level, muxEnablePin, 0);
+      });
+      if (observed && activeRoute(observed) !== route) throw new Error("读回的 MUX 状态与所选模式不符。");
+    }
+
+    async function toggleVbus() {
+      const current = session;
+      const state = current?.gpio;
+      if (current?.protocol !== 1 || current.ispRunning || !state) return;
+      const on = vbusOn(state) !== true;
+      const observed = await writeAndRefresh(current, () => drivePin(current, state, vbusPin, on ? 0 : 1));
+      if (observed && vbusOn(observed) !== on) throw new Error("读回的 VBUS 状态与所选设置不符。");
+    }
+
+    function ispDelay(input, label) {
+      const value = input.valueAsNumber;
+      if (!Number.isInteger(value) || value < 0 || value > 65535) {
+        throw new Error(`${label}须为 0 到 65535 毫秒。`);
+      }
+      return value;
+    }
+
+    function ispSteps() {
+      const hold = ispDelay(ispDpMs, "D+ 上拉时间");
+      const off = ispPowerCycle.checked ? ispDelay(ispPowerMs, "VBUS 断电时间") : 0;
+      const steps = [];
+      if (off > 0) steps.push([ispPins.poweredOff, off]);
+      steps.push([ispPins.pullUpPoweredOn, hold], [ispPins.final, 0]);
+      return steps;
+    }
+
+    function checkIspAfter(current, delay) {
+      current.ispTimer = setTimeout(() => {
+        current.ispTimer = undefined;
+        if (session !== current) return;
+        if (busy) {
+          checkIspAfter(current, 50);
+          return;
+        }
+        run(async () => {
+          ispStatus.textContent = "正在核对最终 GPIO 状态…";
+          try {
+            const state = await refreshGpio(current);
+            if (!state) return;
+            const directions = ispPins.final >> 8;
+            if (state.directions !== directions || (state.levels & directions) !== (ispPins.final & directions)) {
+              throw new Error(`最终 GPIO 状态不符（方向 0x${state.directions.toString(16)}，电平 0x${state.levels.toString(16)}）。`);
+            }
+            ispStatus.textContent = "GPIO 已核对为接入 Hub、开启 VBUS、释放 D+ 的设置。";
+          } catch (problem) {
+            ispStatus.textContent = "未能核对最终 GPIO 状态。";
+            throw problem;
+          } finally {
+            current.ispRunning = false;
+          }
+        });
+      }, delay);
+    }
+
+    async function startIsp(current) {
+      if (current?.protocol !== 1 || current.ispRunning) return;
+      const steps = ispSteps();
+      const data = new DataView(new ArrayBuffer(steps.length * 4));
+      let duration = 0;
+      steps.forEach(([setting, delay], index) => {
+        data.setUint16(index * 4, setting, true);
+        data.setUint16(index * 4 + 2, delay, true);
+        duration += delay;
+      });
+
+      current.ispRunning = true;
+      clearReadings();
+      ispStatus.textContent = "正在发送 ISP 引导命令…";
+      try {
+        await write(current, requests.sequence, 0, steps.length, data);
+      } catch (problem) {
+        current.ispRunning = false;
+        if (session === current) ispStatus.textContent = "命令未获设备确认。请刷新查看引脚状态。";
+        throw problem;
+      }
+      if (session !== current) return;
+      ispStatus.textContent = `设备已接受命令，约 ${duration} 毫秒后核对引脚状态。`;
+      // Let the device finish the final dwell before checking the pins.
+      checkIspAfter(current, duration + 25);
+    }
+
+    connectButton.addEventListener("click", () => run(connect));
+    connectBleButton.addEventListener("click", () => run(connectBle));
+    refreshButton.addEventListener("click", () => run(() => {
+      if (!session?.ispRunning) ispStatus.textContent = "";
+      return refresh(session);
+    }));
+    disconnectButton.addEventListener("click", () => run(disconnect));
+    for (const [route, button] of routeButtons) button.addEventListener("click", () => run(() => setRoute(route)));
+    vbusButton.addEventListener("click", () => run(toggleVbus));
+    ispPowerCycle.addEventListener("change", controls);
+    ispButton.addEventListener("click", () => run(() => startIsp(session)));
+    for (const button of writeButtons) {
+      const { index, field, value } = button.dataset;
+      button.addEventListener("click", () => run(() => writePin(Number(index), field, Number(value))));
+    }
+    if (usbSupported) {
+      navigator.usb.addEventListener("disconnect", ({ device }) => {
+        if (session?.transport !== "usb" || device !== session.device) return;
+        clearSession(session);
+        error("设备已断开。请重新连接 USB。");
+      });
+    }
+    if (!usbSupported) connectButton.title = "当前环境无法访问 WebUSB";
+    if (!bleSupported) connectBleButton.title = "当前环境无法访问 Web Bluetooth";
+    if (!usbSupported && !bleSupported) error("请用支持 WebUSB 或 Web Bluetooth 的浏览器打开本机 localhost 页面。");
+    window.addEventListener("pagehide", () => disconnect().catch(() => {}));
+    controls();
+  </script>
+</body>
+</html>
